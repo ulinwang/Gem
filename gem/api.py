@@ -6,6 +6,7 @@ import json
 import multiprocessing
 import re
 import shutil
+import signal
 import threading
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -30,8 +31,15 @@ BUSY = {"queued", "running", "stopping", "cancelling"}
 lock = threading.Lock()
 
 
+def worker_signals():
+    # The parent handles terminal interrupts and requests a checkpoint on shutdown.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
 def new_pool():
-    return ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"))
+    return ProcessPoolExecutor(
+        1, mp_context=multiprocessing.get_context("spawn"), initializer=worker_signals
+    )
 
 
 @asynccontextmanager

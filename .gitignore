@@ -27,3 +27,8 @@ test-results/
 /test_api.sh
 output/
 .playwright-cli/
+# Local settings even if GEM_HOME is pointed at this repository.
+machine.key
+settings.json
+*.json.gz
+/vectors/
