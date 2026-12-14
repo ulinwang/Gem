@@ -19,7 +19,8 @@ FIELDS = (
     "content_urls,has_fulltext,fwci,citation_normalized_percentile,cited_by_percentile_year,"
     "funders,awards,study_designs,sustainable_development_goals,is_retracted,is_pulled,"
     "has_ai_disclosure,ai_disclosure,indexed_in,apc_paid,apc_list,reviewed_by_count,"
-    "pull_notice_works,related_works"
+    "pull_notice_works,related_works,alternate_titles,publication_date_precision,is_traditional,"
+    "parent_works,child_works_count,lineage"
 )
 BASE = "https://api.openalex.org/"
 EXAMPLES = {
@@ -181,8 +182,12 @@ class OpenAlex:
                 time.sleep(2**attempt)
                 continue
             if res.status_code == 200:
-                self.spent += float(res.headers.get("x-ratelimit-credits-used", "0") or 0) * 0.0001
                 data = res.json()
+                cost = (data.get("meta") or {}).get("cost_usd")
+                if isinstance(cost, (float, int)):
+                    self.spent += cost
+                else:
+                    self.spent += float(res.headers.get("x-ratelimit-credits-used", "0") or 0) * 0.0001
                 # Do not persist echoed URLs or metadata such as credential hints.
                 if isinstance(data, dict) and isinstance(data.get("meta"), dict):
                     data["meta"] = {
@@ -377,6 +382,7 @@ def work_view(w, detail=False):
         )
     }
     item.update(
+        alternate_titles=w.get("alternate_titles") or [],
         authors=[
             (a.get("author") or {}).get("display_name") or a.get("raw_author_name") or "—"
             for a in people[: (5000 if detail else 8)]
@@ -397,6 +403,15 @@ def work_view(w, detail=False):
     )
     if detail:
         item.update(
+            publication_date=w.get("publication_date"),
+            publication_date_precision=w.get("publication_date_precision"),
+            is_traditional=w.get("is_traditional"),
+            child_works_count=w.get("child_works_count"),
+            parents=[
+                f"{p.get('display_name') or ''} ({p.get('id')}, {p.get('link_type')})"
+                for p in w.get("parent_works") or []
+                if p.get("id")
+            ],
             references=w.get("referenced_works", []),
             keywords=[k.get("display_name", "") for k in w.get("keywords") or []],
         )
@@ -493,6 +508,41 @@ def summary(works, info, refs):
                 "Sample of up to five works. Matched OpenAlex rows do not establish PDF completeness.",
                 info["audit"],
                 "table",
+            )
+        )
+    if any("publication_date_precision" in w for w in works):
+        precision = {}
+        for w in works:
+            precision.setdefault(w.get("publication_date_precision") or "unknown", []).append(w["id"])
+        out.append(
+            panel(
+                "date_precision",
+                "出版日期精度",
+                "Publication date precision",
+                "按来源提供的日期精度计数。只有年份的文献不能用于判断月份或日期。",
+                "Count by reported precision. Year-only dates cannot establish publication month or day.",
+                [dict(label=k, value=len(v), ids=v[:50]) for k, v in sorted(precision.items())],
+            )
+        )
+    if any("alternate_titles" in w for w in works):
+        choices = [
+            ("其他题名", "Alternate titles", lambda w: w.get("alternate_titles")),
+            ("非传统成果", "Non-traditional outputs", lambda w: w.get("is_traditional") is False),
+            ("有上级作品", "Part of a larger work", lambda w: w.get("parent_works")),
+            ("有下级作品", "Has child works", lambda w: w.get("child_works_count")),
+        ]
+        structural = []
+        for zh, en, check in choices:
+            ids = [w["id"] for w in works if check(w)]
+            structural.append(dict(label=zh, label_en=en, value=len(ids), ids=ids[:50]))
+        out.append(
+            panel(
+                "structure",
+                "题名与作品层级",
+                "Titles and work hierarchy",
+                "各类可以重叠。其他题名可能为译名。章节、附属材料与上级作品之间是隶属关系，未计入引用。",
+                "Categories may overlap. Additional titles may be translations. Part-of links are distinct from citations.",
+                structural,
             )
         )
     return out

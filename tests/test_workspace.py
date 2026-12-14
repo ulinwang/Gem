@@ -268,3 +268,34 @@ def test_broken_pool_can_retry(monkeypatch):
     monkeypatch.setitem(app.state._state, "pool", Broken())
     monkeypatch.setattr(api, "new_pool", Broken)
     assert api.enqueue(rid)["state"] == "failed"
+
+
+def test_book_chapter_relationships_and_precision():
+    from gem.openalex import summary, work_view
+    from gem.research import study
+
+    works = [
+        clean(
+            dict(
+                id="W17",
+                title="Chapter",
+                type="book-chapter",
+                publication_date_precision="year",
+                alternate_titles=["章节"],
+                parent_works=[
+                    dict(id="https://openalex.org/W55", display_name="Book", link_type="subwork")
+                ],
+                child_works_count=0,
+                referenced_works=["W1"],
+            )
+        )
+    ]
+    item = work_view(works[0], True)
+    assert item["parents"] == ["Book (W55, subwork)"]
+    assert item["references"] == ["W1"]
+    assert item["alternate_titles"] == ["章节"]
+    panels = summary(works, dict(population=1, retrieved=1, removed=0), {})
+    assert next(p for p in panels if p["id"] == "date_precision")["rows"][0]["label"] == "year"
+    results = study("publishing", works, {}, {}, {}, None, None, lambda *_: None)
+    row = next(p for p in results if p["id"] == "parent_works")["rows"][0]
+    assert row["parent"] == "W55" and row["relation"] == "subwork" and row["ids"] == ["W17"]

@@ -43,7 +43,17 @@ export function Library({
         .filter(
           (w) =>
             (!fav || saved.includes(w.id)) &&
-            [w.title, w.id, w.doi, w.source, ...w.authors, w.abstract, w.topic, ...w.institutions]
+            [
+              w.title,
+              ...(w.alternate_titles ?? []),
+              w.id,
+              w.doi,
+              w.source,
+              ...w.authors,
+              w.abstract,
+              w.topic,
+              ...w.institutions,
+            ]
               .join(' ')
               .toLowerCase()
               .includes(query.trim().toLowerCase()),
@@ -195,11 +205,22 @@ export function Evidence({
           {w ? (
             <>
               <h2>{w.title}</h2>
+              {w.alternate_titles?.map((title: string) => (
+                <p key={title}>{title}</p>
+              ))}
               <p>{w.authors.join(', ')}</p>
               <p>
                 {w.publication_year}　{w.source}　·　{w.cited_by_count ?? '—'} {t('次被引', 'citations')}
               </p>
               <p>{w.institutions.join(' · ')}</p>
+              {!!w.parents?.length && (
+                <>
+                  <h3>{t('上级作品', 'Parent works')}</h3>
+                  {w.parents.map((parent: string) => (
+                    <p key={parent}>{parent}</p>
+                  ))}
+                </>
+              )}
               <div className="hrow">
                 <a
                   className="btn mini"

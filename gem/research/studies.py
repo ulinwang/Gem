@@ -425,9 +425,15 @@ def _open(works):
 def _publishing(works):
     groups, by_year, indexes, intersections = (defaultdict(set) for _ in range(4))
     labels = {}
+    parents, parent_names = defaultdict(set), {}
     apc = []
     for w in works:
         wid = w["id"]
+        for p in w.get("parent_works") or []:
+            if p.get("id"):
+                key = (_id(p["id"]), p.get("link_type") or "unknown")
+                parents[key].add(wid)
+                parent_names[key] = p.get("display_name") or key[0]
         src = source(w)
         lineage = src.get("host_organization_lineage") or []
         lineage_names = src.get("host_organization_lineage_names") or []
@@ -519,6 +525,16 @@ def _publishing(works):
             "Work-level index intersections. Source list membership is separate.",
             _matrix(intersections),
             _coverage(len(set().union(*indexes.values())), len(works)),
+        ),
+        panel(
+            "parent_works",
+            "图书、会议录与其他上级作品",
+            "Books, proceedings and other parent works",
+            "table",
+            "按上级作品 ID 和关系类型分组，统计样本中的不同下级作品。章节可能有多个上级，不推算全书总章数。",
+            "Distinct sampled works per parent ID and link type. Multiple parents are possible. Counts describe the sample only.",
+            [_row(parent_names[k], parents[k], parent=k[0], relation=k[1]) for k in _ranked(parents)],
+            _coverage(len(set().union(*parents.values())), len(works)),
         ),
     ]
 
