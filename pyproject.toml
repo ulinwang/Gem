@@ -4,11 +4,26 @@ version = "1.0.0"
 description = "Local OpenAlex science mapping and evidence-linked literature reviews"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "fastapi>=0.115,<1", "uvicorn>=0.32,<1", "pydantic>=2.10,<3", "httpx>=0.28,<1",
-  "sqlalchemy>=2.0,<2.1", "alembic>=1.14,<2", "cryptography>=44", "keyring>=25",
-  "numpy>=2.1,<2.4", "scipy>=1.14", "scikit-learn>=1.6,<1.9", "threadpoolctl>=3.5",
-  "networkx>=3.4", "igraph>=0.11", "umap-learn>=0.5.7", "polars>=1.21",
-  "pypdf>=6", "defusedxml>=0.7", "python-docx>=1.1"
+  "fastapi>=0.115,<1",
+  "uvicorn>=0.32,<1",
+  "pydantic>=2.10,<3",
+  "httpx>=0.28,<1",
+  "sqlalchemy>=2.0,<2.1",
+  "alembic>=1.14,<2",
+  "cryptography>=44",
+  "keyring>=25",
+  "numpy>=2.1,<2.4",
+  "scipy>=1.14",
+  "scikit-learn>=1.6,<1.9",
+  "threadpoolctl>=3.5",
+  "networkx>=3.4",
+  "igraph>=0.11",
+  "umap-learn>=0.5.7",
+  "polars>=1.21",
+  "pypdf>=6",
+  "defusedxml>=0.7",
+  "python-docx>=1.1",
+  "reportlab>=4.2,<5",
 ]
 
 [dependency-groups]
@@ -20,3 +35,6 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 105
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

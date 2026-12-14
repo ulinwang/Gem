@@ -1,0 +1,18 @@
+# Only the locked runtime dependencies, application, examples and web sources.
+**
+!pyproject.toml
+!uv.lock
+!gem/*.py
+!gem/**/*.py
+!gem/examples/*.json
+!web/index.html
+!web/package.json
+!web/pnpm-lock.yaml
+!web/tsconfig.json
+!web/vite.config.ts
+!web/public/**
+!web/src/**
+**/.DS_Store
+**/.env*
+**/node_modules
+**/__pycache__

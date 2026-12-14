@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.8.3"
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Check Python and launchers
+        run: |
+          bash -n start_server.sh
+          bash -n "Start Gem.command"
+          uv sync --frozen --python 3.12
+          uv run --frozen ruff check gem scripts tests
+          uv run --frozen pytest -q
+      - name: Build web
+        working-directory: web
+        run: |
+          npx --yes pnpm@10.15.1 install --frozen-lockfile
+          npx --yes pnpm@10.15.1 run build
+      - name: Verify release archive
+        run: |
+          uv run --frozen python scripts/package.py
+          cd output
+          sha256sum --check SHA256SUMS
+      - name: Start and check the container
+        run: |
+          docker compose up --build -d --wait --wait-timeout 120
+          curl --fail --silent --show-error http://127.0.0.1:8765/health
+          curl --fail --silent --show-error http://127.0.0.1:8765/ | grep -q 'id="root"'
+          docker compose exec -T gem sh -c 'test "$(id -u)" != 0 && test -w "$GEM_HOME"'
+          docker compose exec -T gem python -c "import gem.analysis, gem.research, igraph, polars, sklearn"
+      - name: Show container logs
+        if: failure()
+        run: docker compose logs
+      - name: Clean up test volumes
+        if: always()
+        run: docker compose down --volumes

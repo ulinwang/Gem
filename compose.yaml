@@ -1,0 +1,18 @@
+services:
+  gem:
+    build: .
+    init: true
+    environment:
+      GEM_HOME: /data
+    ports:
+      - target: 8765
+        published: "${GEM_PORT:-8765}"
+        host_ip: 127.0.0.1
+    volumes:
+      - workspace:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stop_grace_period: 45s
+
+volumes:
+  workspace:
