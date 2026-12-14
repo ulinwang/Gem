@@ -25,3 +25,5 @@ test-results/
 /backend_reference/
 /功能文档.md
 /test_api.sh
+output/
+.playwright-cli/
