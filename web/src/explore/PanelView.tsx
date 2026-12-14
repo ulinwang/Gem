@@ -77,6 +77,7 @@ function PanelView(props: ViewerProps) {
   const [from,setFrom]=useState(0), [to,setTo]=useState(0)
   const [kind,setKind]=useState(panel.kind)
   const [rows,setRows]=useState(panel.kind==='table')
+  const [nodesTab,setNodesTab]=useState(false)
   const [selected,setSelected]=useState<Datum>()
   const [expanded,setExpanded]=useState(false)
   const [exportError,setExportError]=useState(false)
@@ -99,7 +100,7 @@ function PanelView(props: ViewerProps) {
     return {...p,kind}
   },[panel,search,from,to,kind,lang])
   const count = source.nodes?.length || source.rows?.length || 0
-  useEffect(()=>{setSelected(undefined);setExportError(false)},[source,rows])
+  useEffect(()=>{setSelected(undefined);setExportError(false)},[source,rows,nodesTab])
   useEffect(()=>{
     const close=(e:KeyboardEvent)=>{if(e.key==='Escape') setExpanded(false)}
     const outside=(e:PointerEvent)=>{if(menu.current&&!menu.current.contains(e.target as Node)) menu.current.open=false}
@@ -111,7 +112,7 @@ function PanelView(props: ViewerProps) {
     if (menu.current) menu.current.open=false
     setExportError(false)
     try{
-      if (format==='csv'||format==='json') downloadData(source,lang,format)
+      if (format==='csv'||format==='json') downloadData(source,lang,format,rows && nodesTab)
       else if (visual.current) await downloadChart(visual.current,titleOf(panel,lang),format)
     } catch {setExportError(true)}
   }
@@ -174,7 +175,7 @@ function PanelView(props: ViewerProps) {
     </div>
     <div className="gx-visual-row">
       <div ref={visual} className={'gx-visual'+(rows?' gx-data':'') + (panel.id==='availability'?' gx-availability':'')}>
-        {rows?<Table {...chartProps}/>:<Chart {...chartProps}/>}
+        {rows?<Table {...chartProps} nodesTab={nodesTab} onTabChange={setNodesTab}/>:<Chart {...chartProps}/>}
       </div>
       {showInspect&&<Inspector key={search+from+':'+to+kind} {...props} panel={source} selection={selected} setSelection={setSelected}/>}
     </div>

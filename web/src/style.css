@@ -429,6 +429,27 @@ html[lang='en'] .hero h1 {
 .composer:focus-within {
   border-color: #85b4a5;
 }
+.live-notice,
+.query-summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 100%;
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.live-notice {
+  background: #fff4e9;
+  color: #8e4c24;
+}
+.query-summary {
+  background: #eef6f2;
+  color: var(--green);
+}
 .question {
   align-items: flex-start;
   color: #64887f;
@@ -501,6 +522,9 @@ input::placeholder {
 }
 .expand h3 {
   margin-top: 17px;
+}
+.expand .hrow > label {
+  flex: 1;
 }
 .fields {
   display: grid;
@@ -667,11 +691,14 @@ input::placeholder {
   z-index: 20;
   backdrop-filter: blur(2px);
 }
+.overlay {
+  z-index: 40;
+}
 .dock {
   position: fixed;
   right: 0;
   inset-block: 0;
-  z-index: 21;
+  z-index: 41;
   background: white;
   width: min(505px, 100%);
   overflow: auto;
@@ -741,6 +768,10 @@ input::placeholder {
 .projectTitle {
   justify-content: space-between;
   margin-bottom: 20px;
+}
+.projectTitle > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .projectTitle h2 {
   font-size: 24px;
@@ -1003,7 +1034,13 @@ textarea.editing {
   .examples,
   .reader,
   .reader.compare {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .expand {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .expand .hrow > label {
+    flex-basis: 100%;
   }
   .example {
     display: flex;

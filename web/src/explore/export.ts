@@ -10,13 +10,13 @@ function save(file: Blob, name: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
-export function downloadData(panel: Panel, lang: Language, format: 'json' | 'csv') {
+export function downloadData(panel: Panel, lang: Language, format: 'json' | 'csv', nodesOnly = false) {
   const title = titleOf(panel, lang)
   if (format === 'json') {
     save(new Blob([JSON.stringify(panel,null,2)],{type:'application/json'}),title+'.json')
     return
   }
-  const rows = asRows(panel, lang)
+  const rows = nodesOnly && panel.nodes ? panel.nodes : asRows(panel, lang)
   const keys = [...new Set(rows.flatMap(r => Object.keys(r)))]
   const escape = (value: unknown) => {
     let s = typeof value === 'object' && value != null ? JSON.stringify(value) : String(value ?? '')

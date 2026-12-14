@@ -58,56 +58,83 @@ const nav: [string, LucideIcon, string, string][] = [
 ]
 const route = () => {
   const [page, id] = location.hash.slice(1).split('/')
-  return { page: page || 'home', id: id || '' }
+  if (nav.slice(0, 3).some(([key]) => key === page)) return { page, id: '' }
+  if (!id) return { page: 'home', id: '' }
+  return { page: nav.some(([key]) => key === page) ? page : 'overview', id }
 }
+
+function LoadStatus({ failed, retry }: { failed: boolean; retry: () => void }) {
+  const t = useText()
+  return failed ? (
+    <div role="alert" className="problem">
+      {t('数据加载失败，请检查本地服务。', 'Could not load data. Check the local server.')}
+      <button className="btn mini" onClick={retry}>
+        <RefreshCw /> {t('重试', 'Retry')}
+      </button>
+    </div>
+  ) : (
+    <div className="hrow note" role="status">
+      <Loader2 className="spin" /> {t('正在加载…', 'Loading…')}
+    </div>
+  )
+}
+
 function App() {
   const t = useText(),
     { lang, setLang } = locale(),
     [{ page, id }, routeTo] = useState(route),
     [drawer, open] = useState(''),
     [mobile, menu] = useState(false)
-  const [draft, change] = useState<Query>(defaults(lang)),
+  const [template, setTemplate] = useState<Run>(),
     [err, setErr] = useState(''),
     [pending, setPending] = useState(false),
-    [previous, copy] = useState('')
+    [formKey, renew] = useState(0)
   const [evid, select] = useState({ ids: [] as string[], title: '' })
   const {
     data: runs = [],
     refetch: refresh,
     isError,
+    isPending: loadingRuns,
   } = useQuery<Run[]>({
     queryKey: ['runs'],
     queryFn: () => api('/projects'),
     refetchInterval: (q) => (q.state.data?.some(active) ? 2400 : false),
   })
-  const { data: prefs = emptySettings, refetch: reload } = useQuery<Settings>({
+  const settings = useQuery<Settings>({
     queryKey: ['settings'],
     queryFn: () => api('/settings'),
   })
+  const prefs = settings.data ?? emptySettings
   const run = runs.find((r) => r.id === id),
     busy = active(run)
-  const { data: analysis, refetch: fetchCharts } = useQuery<Analysis>({
+  const charts = useQuery<Analysis>({
     queryKey: ['analysis', id],
     queryFn: () => api('/analyses/' + id),
     enabled: !!run?.ready,
   })
-  const { data: works = [], refetch: fetchWorks } = useQuery<Work[]>({
+  const library = useQuery<Work[]>({
     queryKey: ['works', id],
     queryFn: () => api('/works/' + id),
     enabled: !!run?.ready,
   })
-  const { data: versions = [], refetch: fetchVersions } = useQuery<Version[]>({
+  const reports = useQuery<Version[]>({
     queryKey: ['versions', id],
     queryFn: () => api('/reports/' + id),
     enabled: !!run?.ready,
   })
+  const { data: analysis, refetch: fetchCharts } = charts
+  const { data: works = [], refetch: fetchWorks } = library
+  const { data: versions = [], refetch: fetchVersions } = reports
+  const result = page === 'reports' ? reports : page === 'library' ? library : charts
   useEffect(() => {
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN'
     document.title = (run ? run.query.question + ' · ' : '') + 'Gem Research'
   }, [run?.id, lang])
   useEffect(() => {
     const fn = () => {
-      routeTo(route())
+      const next = route()
+      routeTo(next)
+      if (next.page !== 'new') setTemplate(undefined)
       menu(false)
       open('')
       setErr('')
@@ -141,14 +168,19 @@ function App() {
     location.hash = p + (k ? '/' + k : '')
     menu(false)
   }
-  function begin() {
-    copy('')
-    change({ ...defaults(lang), refine: !!prefs.chat.model })
+  function begin(source?: Run) {
+    setTemplate(source)
+    setErr('')
+    renew((v) => v + 1)
     go('new', '')
   }
   function show(ids: string[], title: string) {
     select({ ids, title })
     open('evidence')
+  }
+  function openFromMenu(panel: string) {
+    menu(false)
+    open(panel)
   }
   async function doIt(fn: () => Promise<any>) {
     if (pending) return
@@ -167,16 +199,11 @@ function App() {
     doIt(async () => {
       const body = {
         ...q,
-        refine:
-          !!prefs.chat.model &&
-          !q.seed_id &&
-          !q.example &&
-          (page === 'home' && !q.search ? q.refine : q.refine),
+        refine: !!prefs.chat.model && !q.seed_id && !q.example && q.refine,
       }
       const r: Run = await api('/runs' + (from ? '?previous=' + from : ''), body)
       client.setQueryData<Run[]>(['runs'], (rows) => [r, ...(rows || [])])
-      change({ ...defaults(lang), refine: !!prefs.chat.model })
-      copy('')
+      setTemplate(undefined)
       go('overview', r.id)
     })
   }
@@ -200,14 +227,23 @@ function App() {
         if (id === r.id) go('projects', '')
       })
   }
-  function personalize(r: Run) {
-    copy(r.id)
-    change({ ...r.query, example: '' })
-    go('new', '')
+  function resume(r: Run) {
+    if (!r.message.toLowerCase().includes('budget')) return submit('resume')
+    const input = prompt(
+      t('新的 token 预算', 'New token budget'),
+      String(Math.min(50_000_000, r.query.budget * 2)),
+    )
+    if (input === null) return
+    const budget = Number(input)
+    if (!Number.isInteger(budget) || budget < 1000 || budget > 50_000_000) {
+      setErr(t('预算须为 1,000 至 50,000,000 的整数。', 'Enter a whole number from 1,000 to 50,000,000.'))
+      return
+    }
+    return submit('resume', { budget })
   }
   function navItem([p, Icon, z, e]: (typeof nav)[number]) {
     return (
-      <button className={'nav ' + (p === page ? 'selected' : '')} key={p} onClick={() => go(p, id)}>
+      <button className={'nav ' + (p === page ? 'selected' : '')} key={p} onClick={() => go(p, run?.id ?? '')}>
         <Icon />
         {t(z, e)}
       </button>
@@ -253,9 +289,7 @@ function App() {
     </div>
   )
   const inRun = !!id && !!run
-  useEffect(() => {
-    if (!previous && prefs.chat.model && !draft.question) change((q) => ({ ...q, refine: true }))
-  }, [prefs.chat.model, previous])
+  const previous = page === 'new' ? template : undefined
   return (
     <div className="shell">
       {mobile && <button className="shade" aria-label="Close" onClick={() => menu(false)} />}
@@ -264,7 +298,7 @@ function App() {
           <img width="34" src="/gem.svg" alt="" />
           Gem<span>Research</span>
         </button>
-        <button className="new" onClick={begin}>
+        <button className="new" onClick={() => begin()}>
           <Plus size={18} />
           {t('新建研究', 'New research')}
         </button>
@@ -299,12 +333,12 @@ function App() {
           )}
         </div>
         <div className="navfoot">
-          <button className="nav" onClick={() => open('settings')}>
+          <button className="nav" onClick={() => openFromMenu('settings')}>
             <Settings2 />
             {t('模型设置', 'Settings')}
             <i className={prefs.chat.model ? 'dot on' : 'dot'} />
           </button>
-          <button className="nav" onClick={() => open('help')}>
+          <button className="nav" onClick={() => openFromMenu('help')}>
             <CircleHelp />
             {t('使用说明', 'Guide')}
             <small>v1.0</small>
@@ -321,27 +355,21 @@ function App() {
           <strong>{t(current[2], current[3])}</strong>
           <div className="spacer" />
           {inRun && (
-            <button className="btn mini" onClick={() => personalize(run)}>
+            <button className="btn mini" onClick={() => begin(run)} aria-label={t('调整参数', 'Adjust')}>
               <RefreshCw />
               {t('调整参数', 'Adjust')}
             </button>
           )}
-          <button
-            className="btn soft"
-            onClick={() => {
-              const l = lang === 'zh' ? 'en' : 'zh'
-              setLang(l)
-              change({ ...draft, language: l })
-            }}
-          >
+          <button className="btn soft" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>
             <Languages />
             {t('EN', '中文')}
           </button>
         </header>
         <div className={'workspace ' + (!inRun ? 'landing' : '')}>
-          {(err || isError) && (
+          {isError && <LoadStatus failed retry={refresh} />}
+          {err && (
             <div className="problem">
-              {err || t('无法连接本地服务', 'Local server unavailable')}
+              {err}
               <button className="icon" onClick={() => setErr('')}>
                 <X />
               </button>
@@ -350,14 +378,13 @@ function App() {
           {!id && page !== 'projects' && (
             <>
               <Design
-                key={page + previous}
+                key={page + formKey}
                 advanced={page === 'new'}
-                q={draft}
-                change={change}
-                go={(q) => start(q, previous)}
+                initial={previous?.query}
+                go={(q) => start(q, previous?.id)}
                 settings={prefs}
                 setup={() => open('settings')}
-                pending={pending}
+                pending={pending || settings.isPending}
               />
               {page === 'home' && (
                 <>
@@ -383,7 +410,7 @@ function App() {
                 <h2>
                   {t('我的项目', 'Projects')} · {runs.length}
                 </h2>
-                <button className="btn primary" onClick={begin}>
+                <button className="btn primary" onClick={() => begin()}>
                   <Plus />
                   {t('新建研究', 'New research')}
                 </button>
@@ -403,7 +430,8 @@ function App() {
               )}
             </>
           )}
-          {id && !run && (
+          {id && loadingRuns && <LoadStatus failed={false} retry={refresh} />}
+          {id && !run && !loadingRuns && (
             <button className="btn" onClick={() => go('projects', '')}>
               {t('返回项目', 'Back to projects')}
             </button>
@@ -436,28 +464,11 @@ function App() {
                         </button>
                       </>
                     ) : run.state === 'cancelled' ? (
-                      <button className="btn mini" onClick={() => personalize(run)}>
+                      <button className="btn mini" onClick={() => begin(run)}>
                         {t('重新开始', 'Start over')}
                       </button>
                     ) : (
-                      <button
-                        className="btn mini"
-                        onClick={() =>
-                          submit(
-                            'resume',
-                            run.message.includes('budget')
-                              ? {
-                                  budget: Number(
-                                    prompt(
-                                      t('新的 token 预算', 'New token budget'),
-                                      String(run.query.budget * 2),
-                                    ) || run.query.budget,
-                                  ),
-                                }
-                              : {},
-                          )
-                        }
-                      >
+                      <button className="btn mini" disabled={pending} onClick={() => resume(run)}>
                         <Play />
                         {t('继续', 'Resume')}
                       </button>
@@ -470,9 +481,12 @@ function App() {
                   </p>
                 </div>
               )}
-              {run.ready === 1 && analysis && (
+              {run.ready === 1 && (result.isError || result.isPending) && (
+                <LoadStatus failed={result.isError} retry={result.refetch} />
+              )}
+              {run.ready === 1 && result.data && (
                 <>
-                  {page === 'overview' && (
+                  {page === 'overview' && analysis && (
                     <div className="projectTitle">
                       <div>
                         <h2>{run.query.question}</h2>
@@ -508,7 +522,7 @@ function App() {
                       show={show}
                       rerun={(ids) => start({ ...run.query, exclude: [...run.query.exclude, ...ids] }, id)}
                     />
-                  ) : (
+                  ) : analysis && (
                     <Suspense fallback={<Loader2 className="spin" />}>
                       <Explore
                         key={id}
@@ -534,12 +548,17 @@ function App() {
           <Dialog.Overlay className="overlay" />
           <Dialog.Content aria-describedby={undefined} className="dock">
             <Dialog.Title className="sr-only">Gem Research</Dialog.Title>
-            {drawer === 'settings' ? (
+            {drawer === 'settings' && !settings.data ? (
+              <section className="sheet">
+                <button className="icon" onClick={() => open('')}><X /></button>
+                <LoadStatus failed={settings.isError} retry={settings.refetch} />
+              </section>
+            ) : drawer === 'settings' ? (
               <Configure
                 settings={prefs}
                 close={() => open('')}
-                done={() => {
-                  reload()
+                done={(updated) => {
+                  client.setQueryData(['settings'], updated)
                   open('')
                 }}
               />

@@ -1,13 +1,18 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowDownNarrowWide, ArrowUpNarrowWide, ChevronLeft, ChevronRight } from 'lucide-react'
 import { asRows, dataColumns, field, format, labelOf, t, type ChartProps } from './common'
 
-export default function Table({panel, lang, select, selected}: ChartProps) {
+type TableProps = ChartProps & {
+  nodesTab?: boolean
+  onTabChange?: (nodes: boolean) => void
+}
+export default function Table({panel, lang, select, selected, nodesTab, onTabChange}: TableProps) {
   const [sort,setSort] = useState('')
   const [desc,setDesc] = useState(true)
   const [page,setPage] = useState(0)
-  const [nodesTab,setNodesTab] = useState(false)
-  const rows = nodesTab && panel.nodes ? panel.nodes : asRows(panel,lang)
+  const [localTab,setLocalTab] = useState(false)
+  const nodesActive = nodesTab ?? localTab
+  const rows = useMemo(() => nodesActive && panel.nodes ? panel.nodes : asRows(panel,lang), [panel,lang,nodesActive])
   const columns = ['label', 'value', ...dataColumns(rows).filter(key => key !== 'label' && key !== 'value')]
   const ordered = !sort ? rows : rows.slice().sort((a,b) => {
     const x = a[sort], y = b[sort]
@@ -18,8 +23,8 @@ export default function Table({panel, lang, select, selected}: ChartProps) {
   const limit = 12, pages = Math.ceil(rows.length / limit), current = Math.max(0,Math.min(page,pages-1))
   return <div className="gx-table">
     {!!panel.edges?.length && <div className="gx-segments">
-      {[false,true].map(nodes => <button key={String(nodes)} aria-pressed={nodesTab === nodes} onClick={() => {
-        setNodesTab(nodes); setPage(0); setSort('')
+      {[false,true].map(nodes => <button key={String(nodes)} aria-pressed={nodesActive === nodes} onClick={() => {
+        (onTabChange ?? setLocalTab)(nodes); setPage(0); setSort('')
       }}>{nodes ? t(lang,'节点','Nodes') : t(lang,'关系','Edges')}</button>)}
     </div>}
     <div className="gx-scroll">

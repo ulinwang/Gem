@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Query, Settings } from './types'
-import { api, fmt, useText } from './client'
+import { api, defaults, fmt, locale, useText } from './client'
 import { Art, Atlas } from './Art'
 export const examples = [
   ['digital', '数字化转型', 'Digital transformation'],
@@ -23,41 +23,65 @@ export const examples = [
   ['mirna', '微小 RNA', 'microRNA'],
 ]
 type Props = {
-  q: Query
-  change: (q: Query) => void
+  initial?: Query
   go: (q: Query) => void
   settings: Settings
   setup: () => void
   pending: boolean
   advanced: boolean
 }
-export function Design({ q, change, go, settings, setup, pending, advanced }: Props) {
+export function Design({ initial, go, settings, setup, pending, advanced }: Props) {
   const t = useText(),
+    lang = locale((s) => s.lang),
+    ready = !!settings.chat.model,
+    [q, change] = useState<Query>(() =>
+      initial ? { ...initial, example: '' } : { ...defaults(lang), refine: ready },
+    ),
     [open, toggle] = useState(advanced),
     [preview, setPreview] = useState<any>(),
     [error, fail] = useState(''),
     [task, wait] = useState('')
+  const revision = useRef(0)
+  const generated = useRef(!!initial?.search)
+  useEffect(() => {
+    return () => {
+      revision.current++
+    }
+  }, [])
+  useEffect(() => {
+    if (!initial && ready) change((current) => ({ ...current, refine: true }))
+  }, [ready, initial])
   function patch(d: Partial<Query>) {
-    change({ ...q, ...d })
+    // A preview (or its strategy) only belongs to the inputs it was requested for.
+    revision.current++
+    wait('')
+    change((current) => ({ ...current, ...d }))
     setPreview(null)
     fail('')
   }
   async function call(kind: string) {
+    const current = ++revision.current
     try {
       wait(kind)
+      setPreview(null)
       fail('')
       let request = q
       if (kind === 'ai' || (ready && q.refine && !q.search && !q.seed_id)) {
         const result = await api('/search/strategy', q)
-        request = { ...q, search: result.search, refine: false }
-        patch({ search: result.search, refine: false })
+        if (current !== revision.current) return
+        request = { ...q, search: result.search }
+        generated.current = true
+        change(request)
         toggle(true)
       }
-      if (kind !== 'ai') setPreview(await api('/search', request))
+      if (kind !== 'ai') {
+        const result = await api('/search', request)
+        if (current === revision.current) setPreview(result)
+      }
     } catch (e) {
-      fail(String(e))
+      if (current === revision.current) fail(String(e))
     } finally {
-      wait('')
+      if (current === revision.current) wait('')
     }
   }
   const sel = (k: keyof Query, title: string, choices: string[][]) => (
@@ -77,7 +101,8 @@ export function Design({ q, change, go, settings, setup, pending, advanced }: Pr
       {title}
       <input
         type="number"
-        value={String(q[k])}
+        required
+        defaultValue={String(q[k])}
         min={min}
         max={max}
         step={step}
@@ -90,7 +115,6 @@ export function Design({ q, change, go, settings, setup, pending, advanced }: Pr
       .map(([k, v]) => k + '=' + v)
       .join('\n'),
   )
-  const ready = !!settings.chat.model
   return (
     <>
       <section className="hero">
@@ -117,6 +141,15 @@ export function Design({ q, change, go, settings, setup, pending, advanced }: Pr
           go(q)
         }}
       >
+        {initial?.example && (
+          <p className="live-notice" role="status">
+            <Database size={16} />
+            {t(
+              '正在将离线示例转为在线研究。预览和运行将访问 OpenAlex，并可能调用已配置的模型产生费用。',
+              'This creates a live study from an offline example. Previewing or running it contacts OpenAlex and may incur configured model fees.',
+            )}
+          </p>
+        )}
         <div className="question">
           <Search size={22} />
           <textarea
@@ -124,13 +157,21 @@ export function Design({ q, change, go, settings, setup, pending, advanced }: Pr
             required
             maxLength={1600}
             value={q.question}
-            onChange={(e) => patch({ question: e.target.value, example: '' })}
+            onChange={(e) => {
+              patch({ question: e.target.value, ...(generated.current ? { search: '' } : {}) })
+              generated.current = false
+            }}
             placeholder={t(
               '输入主题、英文检索式或研究问题…',
               'Enter a topic, a search expression or a research question…',
             )}
           />
         </div>
+        {!open && (q.seed_id || q.search) && (
+          <button type="button" className="query-summary" onClick={() => toggle(true)}>
+            {q.seed_id ? t('种子文献', 'Seed work') : t('检索式', 'Search query')} · {q.seed_id || q.search}
+          </button>
+        )}
         <div className="inline-form">
           <div className="period">
             {num('start', t('起始年份', 'From'), 1500, 2100)}
@@ -151,15 +192,15 @@ export function Design({ q, change, go, settings, setup, pending, advanced }: Pr
           <button
             type="button"
             className="btn"
-            disabled={!!task || !q.question.trim()}
-            onClick={() => call('preview')}
+            disabled={pending || !!task || !q.question.trim()}
+            onClick={(e) => e.currentTarget.form?.reportValidity() && call('preview')}
           >
             {task === 'preview' ? <Loader2 className="spin" /> : <Search />}
             {t('预览', 'Preview')}
           </button>
           <button className="btn primary" disabled={pending || !!task || !q.question.trim()}>
             {pending ? <Loader2 className="spin" /> : <Sparkles />}
-            {t('开始研究', 'Run research')}
+            {initial?.example ? t('在线运行', 'Run online') : t('开始研究', 'Run research')}
             <ArrowRight />
           </button>
         </div>
@@ -167,18 +208,21 @@ export function Design({ q, change, go, settings, setup, pending, advanced }: Pr
           <div className="expand">
             <h3>{t('检索策略', 'Search strategy')}</h3>
             <div className="hrow">
-              <label style={{ flex: 1 }}>
+              <label>
                 {t('OpenAlex 检索式，留空使用研究问题', 'OpenAlex query, defaults to your question')}
                 <input
                   value={q.search}
-                  onChange={(e) => patch({ search: e.target.value })}
+                  onChange={(e) => {
+                    generated.current = false
+                    patch({ search: e.target.value })
+                  }}
                   placeholder={'"digital transformation" AND (firm OR enterprise)'}
                 />
               </label>
               <button
                 type="button"
                 className="btn"
-                disabled={!!task || !q.question}
+                disabled={pending || !!task || !q.question.trim()}
                 onClick={() => (ready ? call('ai') : setup())}
               >
                 {task === 'ai' ? <Loader2 className="spin" /> : <Sparkles />}
@@ -365,10 +409,15 @@ export function Design({ q, change, go, settings, setup, pending, advanced }: Pr
               '已连接模型配置，运行将发送题摘与证据片段。',
               'Model endpoints configured. Runs send titles, abstracts and selected excerpts.',
             )
-          : t(
-              '未配置对话模型，将生成描述性报告。',
-              'Without a chat model, Gem prepares a descriptive report.',
-            )}
+          : settings.embed.model
+            ? t(
+                '运行将向嵌入模型发送题名与摘要，并生成描述性报告。',
+                'Runs send titles and abstracts to the embedding model and produce a descriptive report.',
+              )
+            : t(
+                '未配置对话模型，将生成描述性报告。',
+                'Without a chat model, Gem prepares a descriptive report.',
+              )}
         <button onClick={setup}>
           {t('模型设置', 'Model settings')} <ChevronRight size={14} />
         </button>
@@ -409,7 +458,7 @@ export function Configure({
   close,
 }: {
   settings: Settings
-  done: () => void
+  done: (updated: Settings) => void
   close: () => void
 }) {
   const t = useText(),
@@ -424,8 +473,7 @@ export function Configure({
         const r = await api('/settings/test/' + kind, s)
         set(t('连接成功', 'Connected') + (r.dimensions ? ' · ' + r.dimensions + ' D' : ''))
       } else {
-        await api('/settings', s, 'PUT')
-        done()
+        done(await api<Settings>('/settings', s, 'PUT'))
       }
     } catch (e) {
       set(String(e))
