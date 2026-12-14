@@ -1,0 +1,27 @@
+.DS_Store
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+.venv/
+.env*
+!.env.example
+*.db*
+*.sqlite*
+*.parquet
+*.npy
+*.ipynb
+*.log
+node_modules/
+dist/
+artifacts/
+coverage/
+.gem/
+playwright-report/
+test-results/
+*.tsbuildinfo
+# Local historical prototypes, never distributed
+/backend/
+/backend_reference/
+/功能文档.md
+/test_api.sh
