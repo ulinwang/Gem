@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, model_validator
 from typing import Literal
 
 FIELDS = (
-    "id,doi,title,publication_year,publication_date,type,language,authorships,is_authors_truncated,"
+    "id,doi,title,biblio,publication_year,publication_date,type,language,authorships,is_authors_truncated,"
     "primary_location,referenced_works,referenced_works_count,cited_by_count,counts_by_year,"
     "primary_topic,topics,keywords,abstract_inverted_index,open_access,locations,best_oa_location,has_content,"
     "content_urls,has_fulltext,fwci,citation_normalized_percentile,cited_by_percentile_year,"
@@ -81,6 +81,8 @@ class Query(BaseModel):
     def check_bounds(self):
         if self.start > self.end:
             raise ValueError("Invalid year range")
+        if self.semantic and len(self.question) > 1500:
+            raise ValueError("Semantic queries must fit in 1,500 characters")
         if not self.question.strip():
             raise ValueError("Question required")
         if self.selection == "top_percent" and self.threshold > 100:
@@ -180,7 +182,15 @@ class OpenAlex:
                 continue
             if res.status_code == 200:
                 self.spent += float(res.headers.get("x-ratelimit-credits-used", "0") or 0) * 0.0001
-                return res.json()
+                data = res.json()
+                # Do not persist echoed URLs or metadata such as credential hints.
+                if isinstance(data, dict) and isinstance(data.get("meta"), dict):
+                    data["meta"] = {
+                        k: data["meta"][k]
+                        for k in ("count", "next_cursor", "per_page", "page")
+                        if k in data["meta"]
+                    }
+                return data
             if res.status_code == 429 or res.status_code >= 500:
                 retry = res.headers.get("retry-after", "")
                 delay = int(retry) if retry.isdigit() else 2**attempt
@@ -206,16 +216,15 @@ class OpenAlex:
         if q.seed_id:
             if q.expansion == "citing":
                 filters.append("cites:" + q.seed_id)
+            elif q.expansion == "cited":
+                filters.append("cited_by:" + q.seed_id)
             else:
-                field = "related_works" if q.expansion == "related" else "referenced_works"
-                ids = self.get("works/" + q.seed_id, {"select": field}).get(field, [])
+                ids = self.get("works/" + q.seed_id, {"select": "related_works"}).get(
+                    "related_works", []
+                )
                 if not ids:
                     raise RuntimeError("Seed has no matching links")
-                filters.append("openalex:" + "|".join(short(i) for i in ids[:100]))
-                if len(ids) > 100:
-                    raise RuntimeError(
-                        "Seed has more than 100 references. Use backward expansion in batches via openalex: filters."
-                    )
+                filters.append("openalex:" + "|".join(short(i) for i in ids))
         else:
             p["search" if q.field == "all" else "search." + q.field] = (
                 q.search.strip() or q.question.strip()
@@ -236,10 +245,28 @@ class OpenAlex:
         def load(name, ep, p):
             return checkpoint(name, lambda: self.get(ep, p))
 
-        counts = load("population", "works", {**params, "group_by": "publication_year", "per_page": 100})
-        years = {
-            int(row["key"]): row["count"] for row in counts["group_by"] if str(row["key"]).isdigit()
-        }
+        def validated_page(p, expected):
+            rows = self.get("works", p)["results"][:expected]
+            if len(rows) < expected:
+                raise RuntimeError("Incomplete OpenAlex page · resume to retry")
+            return rows
+
+        years = {}
+        for lo in range(q.start, q.end + 1, 100):
+            span = f"publication_year:{lo}-{min(q.end, lo + 99)}"
+            filters = params["filter"].replace(f"publication_year:{q.start}-{q.end}", span, 1)
+            counts = load(
+                f"population-{lo}",
+                "works",
+                {**params, "filter": filters, "group_by": "publication_year", "per_page": 100},
+            )
+            years.update(
+                {
+                    int(row["key"]): row["count"]
+                    for row in counts["group_by"]
+                    if str(row["key"]).isdigit()
+                }
+            )
         total = sum(years.values())
         if not total:
             raise RuntimeError("No matching works · 没有符合条件的文献")
@@ -257,10 +284,11 @@ class OpenAlex:
                 p["sort"] = "cited_by_count:desc" if q.sample == "cited" else "publication_date:desc"
             for page in range(1, math.ceil(n / 100) + 1):
                 progress(f"OpenAlex · {len(raw)}/{min(total, q.limit)}")
-                response = load(f"page-{year}-{page}", "works", {**p, "page": page})
-                rows = response["results"][: n - (page - 1) * 100]
-                if not rows:
-                    raise RuntimeError("Empty page · resume or refresh this snapshot")
+                expected = min(100, n - (page - 1) * 100)
+                rows = checkpoint(
+                    f"batch-{year}-{page}",
+                    lambda: validated_page({**p, "page": page}, expected),
+                )
                 for item in rows:
                     w = clean(item)
                     if item.get("is_authors_truncated"):

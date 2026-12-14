@@ -8,6 +8,7 @@ import re
 import shutil
 import threading
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -25,8 +26,12 @@ from .models import Settings, ModelClient, config, public, persist, merge
 from .openalex import Query, OpenAlex, EXAMPLES, work_view
 from .worker import STUDIES, check_ox, run_job
 
-BUSY = {"queued", "running", "stopping"}
+BUSY = {"queued", "running", "stopping", "cancelling"}
 lock = threading.Lock()
+
+
+def new_pool():
+    return ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"))
 
 
 @asynccontextmanager
@@ -37,14 +42,14 @@ async def lifespan(app):
             .where(st.runs.c.state.in_(BUSY))
             .values(state="paused", message="Session ended")
         )
-    app.state.pool = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"))
+    app.state.pool = new_pool()
     yield
     with st.db.begin() as c:
         c.execute(st.runs.update().where(st.runs.c.state.in_(BUSY)).values(state="stopping"))
     app.state.pool.shutdown(wait=True, cancel_futures=True)
 
 
-app = FastAPI(title="Gem Research", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Gem Research", version="1.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1200)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
 
@@ -143,11 +148,25 @@ def projects():
 
 
 def enqueue(rid):
+    def failed():
+        st.update(rid, state="failed", message="Worker stopped. Resume to retry.")
+
     def done(f):
         if f.cancelled() or f.exception():
-            st.update(rid, state="failed", message="Worker stopped. Restart Gem and resume.")
+            failed()
 
-    app.state.pool.submit(run_job, rid).add_done_callback(done)
+    # The caller holds the queue lock. Recreate a crashed process on the next
+    # submission, without silently rerunning a potentially billable task.
+    try:
+        try:
+            future = app.state.pool.submit(run_job, rid)
+        except BrokenProcessPool:
+            app.state.pool.shutdown(wait=False, cancel_futures=True)
+            app.state.pool = new_pool()
+            future = app.state.pool.submit(run_job, rid)
+        future.add_done_callback(done)
+    except (OSError, RuntimeError):
+        failed()
     return st.read(rid)
 
 
@@ -188,8 +207,10 @@ def start(q: Query, previous: str = ""):
                 "semantic",
                 "reference_limit",
             ]
-            if all(getattr(q, k) == getattr(old, k) for k in fields) and (
-                q.search or q.question == old.question
+            if (
+                all(getattr(q, k) == getattr(old, k) for k in fields)
+                and not (q.refine and not q.search)
+                and ((q.search and not q.semantic) or q.question == old.question)
             ):
                 shutil.copyfile(
                     st.folder(previous) / "snapshot.json.gz", st.folder(rid) / "snapshot.json.gz"
@@ -230,9 +251,12 @@ class Action(BaseModel):
 def control(rid: str, action: str, body: Action):
     with lock:
         row = st.read(rid)
-        if action == "pause":
+        if action in {"pause", "cancel"}:
             if row["state"] in {"running", "queued"}:
-                st.update(rid, state="stopping", message="Pausing after current step")
+                if action == "cancel":
+                    st.update(rid, state="cancelling", message="Cancelling")
+                else:
+                    st.update(rid, state="stopping", message="Pausing after current step")
             return st.read(rid)
         if row["state"] in BUSY:
             raise HTTPException(409, "Job already active")
@@ -241,7 +265,7 @@ def control(rid: str, action: str, body: Action):
                 st.update(rid, query=json.dumps({**row["query"], "budget": body.budget}))
             st.update(rid, state="queued", message="Resuming")
         elif action in STUDIES | {"review"} and row["ready"]:
-            st.save(rid, "job", body.model_dump())
+            st.save(rid, "job", {**body.model_dump(), "nonce": st.now()})
             st.update(rid, state="queued", message="Queued", progress=0, job=action)
         else:
             raise HTTPException(400, "Invalid action")
@@ -316,7 +340,9 @@ def revision(rid: str, d: Draft):
 
 @app.get("/api/v1/reports/{rid}/export/{fmt}")
 def download(
-    rid: str, fmt: Literal["bib", "ris", "docx", "md", "json", "csv", "parquet"], version: str = ""
+    rid: str,
+    fmt: Literal["bib", "ris", "pdf", "docx", "md", "json", "csv", "parquet"],
+    version: str = "",
 ):
     header = {"Content-Disposition": f'attachment; filename="gem-{rid[:8]}.{fmt}"'}
     if fmt == "json":
@@ -326,11 +352,12 @@ def download(
     if fmt in ("csv", "parquet"):
         import polars as pl
 
-        records = works(rid)
+        records = [work_view(w, True) for w in artifact(rid, "works")]
         for row in records:
+            row["evidence"] = bool(row["evidence"])
             for key, val in row.items():
                 if isinstance(val, list):
-                    row[key] = " | ".join(val)
+                    row[key] = " | ".join(str(v) for v in val if v)
         frame = pl.from_dicts(records, infer_schema_length=None)
         if fmt == "csv":
             frame = frame.with_columns(
@@ -350,13 +377,14 @@ def download(
     from .research import export
 
     r = next((r for r in reports(rid) if not version or r["id"] == version), None)
-    if not r and fmt in {"md", "docx"}:
+    if not r and fmt in {"md", "pdf", "docx"}:
         raise KeyError("report")
     r = r or {"markdown": "", "lang": "en"}
     return Response(
         export(fmt, r["markdown"], artifact(rid, "works"), r["lang"]),
         headers=header,
         media_type={
+            "pdf": "application/pdf",
             "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "md": "text/markdown",
         }.get(fmt, "application/octet-stream"),

@@ -54,7 +54,7 @@ def normalize_terms(works, q):
             raw = item.get("display_name") or ""
             word = synonyms.get(raw.casefold(), raw)
             if word.casefold() not in stop:
-                seen[word.casefold()] = {**item, "display_name": word}
+                seen[word.casefold()] = {**item, "display_name": word, "id": "term:" + word.casefold()}
         w["keywords"] = list(seen.values())
 
 
@@ -140,11 +140,22 @@ def run_job(rid):
         progress("Preparing · 准备中")
         from .research import study, review, enrich
 
-        cfg = Settings() if q.example and job == "analysis" else config()
+        cfg = Settings() if q.example else config()
         api = OpenAlex(cfg.openalex, ceiling=600 if job == "analysis" else 80)
         models = ModelClient(cfg, q.budget, run["tokens"], lambda used: store.update(rid, tokens=used))
-        chat = models.chat if cfg.chat.model else None
         job_options = store.cached(rid, "job", lambda: {})
+
+        def generate(system, user):
+            # A retried run only pays again for the interrupted chapter.
+            progress("Language model · " + cfg.chat.model)
+            key = hashlib.sha256(
+                json.dumps(
+                    [cfg.chat.url, cfg.chat.model, job_options.get("nonce"), system, user]
+                ).encode()
+            ).hexdigest()
+            return checkpoint("chat-" + key, lambda: models.chat(system, user))
+
+        chat = generate if cfg.chat.model else None
         if job == "analysis":
             if q.refine and not q.search and chat:
                 q.search = checkpoint("strategy", lambda: models.strategy(q.question))
@@ -163,9 +174,18 @@ def run_job(rid):
 
             progress("Networks · 构建网络", 56)
             options = {**q.model_dump(), "institution_geo": data["geo"]}
+            fingerprint = hashlib.sha256((cfg.embed.url + " " + cfg.embed.model).encode()).hexdigest()[
+                :20
+            ]
             analysis = store.cached(
-                rid, "computed", lambda: analyze(works, data["refs"], vec, options, progress)
+                rid,
+                "computed-" + fingerprint,
+                lambda: analyze(works, data["refs"], vec, options, progress),
             )
+            if chat:
+                from .analysis.labels import annotate
+
+                annotate(analysis, works, chat, progress)
             progress("Evidence · 文献证据", 78)
             if not q.example and q.max_fulltext:
                 evidence = checkpoint(
@@ -200,7 +220,14 @@ def run_job(rid):
                 return checkpoint("study-" + ident, lambda: api.get(endpoint, params))
 
             panels = study(
-                job, works, store.load(rid, "refs"), analysis, q.model_dump(), fetch, chat, progress
+                job,
+                works,
+                store.load(rid, "refs"),
+                analysis,
+                q.model_dump(),
+                None if q.example else fetch,
+                chat,
+                progress,
             )
             analysis["sections"][job] = panels
             progress("Saving · 正在保存", 95)
@@ -222,7 +249,9 @@ def run_job(rid):
             store.report(rid, text, lang)
         store.update(rid, state="complete", progress=100, message="Done")
     except InterruptedError:
-        if store.read(rid)["state"] == "stopping":
+        if store.read(rid)["state"] == "cancelling":
+            store.update(rid, state="cancelled", message="Cancelled")
+        elif store.read(rid)["state"] == "stopping":
             store.update(rid, state="paused", message="Paused")
     except Exception as exc:
         # Keep model responses, prompt text, URLs and secrets out of errors and logs.
