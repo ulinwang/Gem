@@ -53,6 +53,12 @@
 
 突现检测采用 [Kleinberg](https://snap.stanford.edu/class/cs224w-readings/kleinberg02streams.pdf) 的二状态二项流。每个有文献的时间片以纳入文献数为暴露量，以含有目标的文献数为命中数。高状态概率为总命中率的两倍，封顶于 1 以下，进入高状态的代价为 ln(时间片数)。动态规划解码最优路径，强度为区间内高状态相对基准状态的对数似然增益。每类考察至少出现两次的前 500 个实体，展示强度前 50 段。
 
+### 可选的 AI 双语主题命名
+
+配置对话模型后，Gem 从规模最大的至多 20 个非噪声语义簇中选取各自最接近质心的代表作。一次请求只提交临时聚类编号、聚类词项、每簇至多三篇题名（各 160 字符）及首篇代表作的摘要节选（220 字符）。模型分别给出中文名、英文名和两种语言的简短定义，证据不足的簇可以省略。
+
+Gem 校验返回的编号、结构、语言字符和长度。重复或越界编号、额外字段、无效内容或服务故障都会让本次扩展失效，原始聚类与指标仍可使用。文献数与可点开的文献 ID 取自本地样本。双语表的覆盖率是有释义的簇所含论文数占整个样本的比例。释义仅供研究者快速了解主题，格式校验无法替代对代表论文的阅读。
+
 ## 突破性研究的限制
 
 **结构变异分析**用每期之前五个时间片中频次最高的 80 个参考文献构造简单共被引图。固定历史 Leiden 分区，逐篇独立加入新增边，比较跨簇新增数、模块度相对降幅及中介中心性分布 KL 散度。KL 取基线对试验图，平滑常数为 10⁻¹²。最多考察最近 20 期中与基线重叠最高的各 20 篇。基线不足时留空。这是根据[公开 SVA 研究](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0254744)实现的样本内估计。
@@ -64,7 +70,7 @@
 从仓库根目录运行以下命令。常规测试不启用大样本负载。
 
 ```sh
-uv run pytest -q tests/test_analysis.py
+uv run pytest -q tests/test_analysis.py tests/test_analysis_labels.py
 GEM_SCALE=10000 uv run pytest -q -s tests/test_analysis_scale.py
 GEM_SCALE=10000 GEM_VECTORS=128 uv run pytest -q -s tests/test_analysis_scale.py
 ```
